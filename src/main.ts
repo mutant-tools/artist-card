@@ -54,7 +54,7 @@ import { exportMp4, exportPng, fontsReady, supportsVideoExport, type BeforeFrame
 import { loadLogo } from "./logo";
 import { buildIdmlZip } from "./indesign";
 import { buildIllustratorSvg } from "./illustrator";
-import { audioPackets, loadAudioFile, playAudio, stopAudio, windowPeaks, type AudioTrack } from "./audio";
+import { audioPackets, decodeVideoSound, loadAudioFile, mixSound, playAudio, playVideoSound, soundOnTimeline, stopAudio, stopVideoSound, windowPeaks, type AudioTrack } from "./audio";
 import { importVideo, type VideoClip } from "./video";
 
 const FPS = 30; // frame counter, arrow-key stepping and MP4 export (the AE comps run at 30 fps)
@@ -407,7 +407,7 @@ function tick(now: number) {
   const loops = total > 0 ? Math.floor(elapsed / total) : 0;
   if (loops !== playLoops) {
     playLoops = loops;
-    if (audio) playAudio(audio, audioStart + time);
+    playSound(time);
   }
   syncTime();
   if (video) syncVideo();
@@ -422,11 +422,12 @@ function setPlaying(p: boolean) {
     playStart = performance.now();
     playOffset = time;
     playLoops = 0;
-    if (audio) playAudio(audio, audioStart + time);
+    playSound(time);
     if (video) syncVideo();
     requestAnimationFrame(tick);
   } else {
     stopAudio();
+    stopVideoSound();
     if (video) syncVideo();
     schedule();
   }
@@ -1522,6 +1523,30 @@ stageEl.addEventListener("drop", (e) => {
 // where in the video it starts. Exports read the same frames.
 let video: VideoClip | null = null;
 let videoStart = 0; // s into the video where the loop starts
+// the video's own sound: played and exported when Video sound is On (the
+// default); the row only shows when the video has sound
+let videoSound: AudioBuffer | null = null;
+let videoSoundOn = true;
+let videoTimelineCache: { key: string; buf: AudioBuffer } | null = null;
+const videoSoundRow = $<HTMLDivElement>("videoSoundRow");
+/** The video's sound laid out on the export's timeline (cached). */
+function videoTimeline(): AudioBuffer | null {
+  if (!video || !videoSound) return null;
+  const key = `${videoStart}|${exportLength()}|${video.duration}`;
+  if (videoTimelineCache?.key !== key) videoTimelineCache = { key, buf: soundOnTimeline(videoSound, exportLength(), videoTimeAt) };
+  return videoTimelineCache.buf;
+}
+/** Preview sound from timeline time `t`: the music and, when on, the video's sound. */
+function playSound(t: number) {
+  if (audio) playAudio(audio, audioStart + t);
+  const vs = videoSoundOn ? videoTimeline() : null;
+  if (vs) playVideoSound(vs, t);
+  else stopVideoSound();
+}
+const setVideoSoundUI = bindSeg<"on" | "off">("videoSoundSeg", "vsound", (v) => {
+  videoSoundOn = v === "on";
+  if (playing) playSound(time);
+});
 const videoStartStepper = $<HTMLDivElement>("videoStartStepper");
 const videoStartText = $<HTMLInputElement>("videoStartText");
 const imageLoadBtn = $<HTMLButtonElement>("imageLoadBtn");
@@ -1595,6 +1620,12 @@ async function loadVideoFile(file: File) {
   setImage({ source: first?.canvas ?? blank, width: clip.width, height: clip.height });
   videoStartStepper.hidden = false;
   syncVideoStart();
+  videoSound = await decodeVideoSound(file);
+  if (video !== clip) return;
+  videoTimelineCache = null;
+  videoSoundOn = true; // a new video plays and exports with its sound
+  setVideoSoundUI("on");
+  videoSoundRow.hidden = !videoSound;
   if (wasPlaying) setPlaying(true);
 }
 function clearVideo() {
@@ -1602,6 +1633,10 @@ function clearVideo() {
   video.reader.close();
   video = null;
   videoStartStepper.hidden = true;
+  videoSound = null;
+  videoTimelineCache = null;
+  videoSoundRow.hidden = true;
+  stopVideoSound();
 }
 function fmtSeconds(s: number): string {
   return `${Number.isInteger(s) ? s : s.toFixed(1)}s`;
@@ -1614,6 +1649,7 @@ function setVideoStart(s: number) {
   videoStart = clamp(Math.round(s * 10) / 10, 0, Math.max(0, Math.floor((video.duration - 0.1) * 10) / 10));
   syncVideoStart();
   syncVideo();
+  if (playing) playSound(time);
 }
 for (const b of videoStartStepper.querySelectorAll<HTMLButtonElement>("button")) {
   b.addEventListener("click", (e) => {
@@ -1685,6 +1721,7 @@ async function touquetDoc(name: string) {
     image: video ? null : await blobEntry(photo, "photo"),
     video: video ? await blobEntry(video.file, video.file.name) : null,
     videoStart,
+    videoSound: videoSoundOn,
     audio: audio ? { name: audio.name, type: "audio/mpeg", data: bytesToBase64(new Uint8Array(audio.bytes)) } : null,
     audioStart,
   };
@@ -1781,6 +1818,7 @@ async function loadTouquetFile(file: File) {
     videoStart?: number;
     audio?: { name: string; type: string; data: string } | null;
     audioStart?: number;
+    videoSound?: boolean;
   };
   try {
     doc = JSON.parse(await file.text());
@@ -1796,6 +1834,8 @@ async function loadTouquetFile(file: File) {
   if (doc.video) {
     await loadVideoFile(new File([base64ToBytes(doc.video.data) as BlobPart], doc.video.name, { type: doc.video.type }));
     setVideoStart(doc.videoStart ?? 0);
+    videoSoundOn = doc.videoSound !== false;
+    setVideoSoundUI(videoSoundOn ? "on" : "off");
   } else if (doc.image) {
     loadImageFile(new File([base64ToBytes(doc.image.data) as BlobPart], doc.image.name, { type: doc.image.type }));
   } else {
@@ -2822,7 +2862,11 @@ exportMp4Btn.addEventListener("click", async () => {
   exportMp4Btn.disabled = true;
   exportPngBtn.disabled = true;
   try {
-    const packets = audio ? await audioPackets(audio, audioStart, snap.scene.tl.total * Math.max(1, snap.p.loops)) : null;
+    const len = snap.scene.tl.total * Math.max(1, snap.p.loops);
+    // with the video's sound on, the music and the video's sound are mixed;
+    // otherwise the music goes in as it is
+    const vs = videoSoundOn ? videoTimeline() : null;
+    const packets = vs ? await mixSound(len, audio, audioStart, vs) : audio ? await audioPackets(audio, audioStart, len) : null;
     await exportMp4(
       snap.p,
       snap.scene,
@@ -2860,6 +2904,7 @@ declare global {
       illustratorSvg: () => Promise<{ svg: string; name: string }>;
       videoInfo: () => { duration: number; fps: number; width: number; height: number; codec: string; frameTime: number | null } | null;
       videoStart: () => number;
+      videoSound: () => { has: boolean; on: boolean; duration: number } | null;
       undo: () => void;
       redo: () => void;
       historyDepth: () => { undo: number; redo: number };
@@ -2922,6 +2967,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
       ["Position", "Snap the open card's text top, centre or bottom"],
       ["Type size", "Small for long names or 1:1 (every preset)"],
       ["Safe zone", "9:16: keep the logo clear of Instagram's story bars"],
+      ["Sound", "Shown for a video with sound: export it with its sound (On) or silent (Off)"],
       ["Export Figma", "Copies the card; in the Figma plugin it is Send to Figma and builds the layers"],
     ],
   ],
@@ -2979,6 +3025,7 @@ window.artistCard = {
       ? { duration: video.duration, fps: video.fps, width: video.width, height: video.height, codec: video.codec, frameTime: video.reader.current?.timestamp ?? null }
       : null,
   videoStart: () => videoStart,
+  videoSound: () => (video ? { has: !!videoSound, on: videoSoundOn, duration: videoSound?.duration ?? 0 } : null),
   logoRect: () => logoRect(params, scene, 1),
   setTime: (t: number) => {
     setTime(t);

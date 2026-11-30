@@ -65,7 +65,10 @@ pointer is over the row.
   the closed card keeps its size. **+** next to the artist adds a second artist
   (two at most): the B2B badge sits in front of the second name. **Image**
   loads or removes the photo (or drop one on the preview, paste one, or
-  click an empty card). **Music** loads an MP3: the strip above the card
+  click an empty card). **Sound** shows when a loaded video has sound: On (the default for every
+  new video) plays it in the preview and puts it in the MP4, mixed with the
+  music if there is any (encoded as AAC); Off leaves it out. It follows the
+  picture, so a video shorter than the loop repeats its sound too. **Music** loads an MP3: the strip above the card
   shows the part of the track the loop uses, first bar = where the music
   starts, last bar = where the loop ends; drag the waveform itself (the
   grabbed point sticks to the cursor, left scrubs forward), the readout

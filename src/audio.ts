@@ -1,7 +1,7 @@
 // Music for the video: an MP3 the user loads. Decoded once for the waveform
 // and the preview playback; for the export its encoded frames go into the
 // MP4 as they are (no re-encoding), cut at the chosen start.
-import { Input, ALL_FORMATS, BufferSource, EncodedPacketSink, type EncodedPacket, type AudioCodec } from "mediabunny";
+import { Input, ALL_FORMATS, BufferSource, BlobSource, AudioBufferSink, EncodedPacketSink, type EncodedPacket, type AudioCodec } from "mediabunny";
 
 export interface AudioTrack {
   name: string;
@@ -101,4 +101,96 @@ export async function audioPackets(track: AudioTrack, start: number, length: num
     packets.push(pk.clone({ timestamp: pk.timestamp - base }));
   }
   return { codec: t.codec, sampleRate: t.sampleRate, numberOfChannels: t.numberOfChannels, decoderConfig, packets };
+}
+
+// ---- a video's own sound ----
+// Decoded once on import; the piece the export uses is laid out on the
+// export's timeline (wrapping the same way the picture does), so preview
+// and MP4 hear exactly what the card shows.
+
+/** The sound of a video file, or null when it has none (or it cannot be decoded). */
+export async function decodeVideoSound(file: File): Promise<AudioBuffer | null> {
+  let input: Input;
+  try {
+    input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) return null;
+    try {
+      return await audioContext().decodeAudioData(await file.arrayBuffer());
+    } catch {
+      /* the browser cannot read the container: decode the track with WebCodecs */
+    }
+    if (!(await track.canDecode())) return null;
+    const parts: AudioBuffer[] = [];
+    for await (const w of new AudioBufferSink(track).buffers()) parts.push(w.buffer);
+    if (!parts.length) return null;
+    const sr = parts[0].sampleRate;
+    const ch = parts[0].numberOfChannels;
+    const out = new AudioBuffer({ length: parts.reduce((a, b) => a + b.length, 0), sampleRate: sr, numberOfChannels: ch });
+    let at = 0;
+    for (const b of parts) {
+      for (let c = 0; c < ch; c++) out.copyToChannel(b.getChannelData(Math.min(c, b.numberOfChannels - 1)), c, at);
+      at += b.length;
+    }
+    return out;
+  } catch (e) {
+    console.warn("[video sound]", e);
+    return null;
+  }
+}
+
+/**
+ * The video's sound on the export timeline: `length` seconds where second t
+ * plays the video at timeAt(t) (the picture's own mapping, so a short video
+ * that loops loops its sound too).
+ */
+export function soundOnTimeline(src: AudioBuffer, length: number, timeAt: (t: number) => number): AudioBuffer {
+  const sr = src.sampleRate;
+  const n = Math.max(1, Math.round(length * sr));
+  const out = new AudioBuffer({ length: n, sampleRate: sr, numberOfChannels: src.numberOfChannels });
+  const map = new Int32Array(n);
+  for (let i = 0; i < n; i++) map[i] = Math.min(src.length - 1, Math.max(0, Math.round(timeAt(i / sr) * sr)));
+  for (let c = 0; c < src.numberOfChannels; c++) {
+    const from = src.getChannelData(c);
+    const to = out.getChannelData(c);
+    for (let i = 0; i < n; i++) to[i] = from[map[i]];
+  }
+  return out;
+}
+
+/** Music (from `musicStart`) and the video's sound mixed into one buffer of `length` seconds, for the MP4. */
+export async function mixSound(length: number, music: AudioTrack | null, musicStart: number, videoSound: AudioBuffer | null): Promise<AudioBuffer> {
+  const sr = 48000;
+  const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.max(1, Math.round(length * sr)), sampleRate: sr });
+  for (const [buf, offset] of [[music?.buffer ?? null, musicStart], [videoSound, 0]] as const) {
+    if (!buf) continue;
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    s.connect(ctx.destination);
+    s.start(0, Math.max(0, offset));
+  }
+  return ctx.startRendering();
+}
+
+let videoSource: AudioBufferSourceNode | null = null;
+/** Preview: play the video's timeline sound from `offset` seconds. */
+export function playVideoSound(buf: AudioBuffer, offset: number) {
+  stopVideoSound();
+  const ctx = audioContext();
+  if (ctx.state === "suspended") void ctx.resume();
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.connect(ctx.destination);
+  s.start(0, Math.max(0, Math.min(buf.duration - 0.01, offset)));
+  videoSource = s;
+}
+export function stopVideoSound() {
+  if (!videoSource) return;
+  try {
+    videoSource.stop();
+  } catch {
+    /* already stopped */
+  }
+  videoSource.disconnect();
+  videoSource = null;
 }

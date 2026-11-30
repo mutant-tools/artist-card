@@ -1,4 +1,4 @@
-import { Output, Mp4OutputFormat, BufferTarget, EncodedVideoPacketSource, EncodedAudioPacketSource, EncodedPacket } from "mediabunny";
+import { Output, Mp4OutputFormat, BufferTarget, EncodedVideoPacketSource, EncodedAudioPacketSource, EncodedPacket, AudioBufferSource, QUALITY_HIGH, canEncodeAudio, type AudioCodec } from "mediabunny";
 import { render, type ImageSource, type Params, type Scene, FORMATS } from "./engine";
 import type { AudioPackets } from "./audio";
 
@@ -126,7 +126,7 @@ async function encodeLoop(
   image: ImageSource | null,
   canvas: HTMLCanvasElement,
   onProgress: (fraction: number) => void,
-  audio: AudioPackets | null,
+  audio: AudioPackets | AudioBuffer | null,
   beforeFrame?: BeforeFrame,
 ): Promise<ArrayBuffer> {
   const ctx = canvas.getContext("2d");
@@ -138,8 +138,13 @@ async function encodeLoop(
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target: new BufferTarget() });
   const videoSource = new EncodedVideoPacketSource("avc");
   output.addVideoTrack(videoSource);
-  const audioSource = audio && audio.packets.length ? new EncodedAudioPacketSource(audio.codec) : null;
+  // the music alone goes in as it is; a mix (with the video's sound) is encoded here
+  const packets = audio && !(audio instanceof AudioBuffer) && audio.packets.length ? audio : null;
+  const mixed = audio instanceof AudioBuffer ? audio : null;
+  const audioSource = packets ? new EncodedAudioPacketSource(packets.codec) : null;
   if (audioSource) output.addAudioTrack(audioSource);
+  const mixSource = mixed ? new AudioBufferSource({ codec: await mixCodec(mixed), bitrate: QUALITY_HIGH }) : null;
+  if (mixSource) output.addAudioTrack(mixSource);
   await output.start();
   let encoderError: unknown = null;
   let chunks = 0;
@@ -199,10 +204,11 @@ async function encodeLoop(
     writes = [];
     if (encoderError) throw encoderError;
     if (chunks === 0) throw new StallError("The encoder produced no frames");
-    if (audioSource && audio) {
-      const meta = audio.decoderConfig ? { decoderConfig: audio.decoderConfig } : undefined;
-      for (let i = 0; i < audio.packets.length; i++) await audioSource.add(audio.packets[i], i === 0 ? meta : undefined);
+    if (audioSource && packets) {
+      const meta = packets.decoderConfig ? { decoderConfig: packets.decoderConfig } : undefined;
+      for (let i = 0; i < packets.packets.length; i++) await audioSource.add(packets.packets[i], i === 0 ? meta : undefined);
     }
+    if (mixSource && mixed) await mixSource.add(mixed);
     await output.finalize();
     const buffer = output.target.buffer;
     if (!buffer) throw new Error("The muxer produced no file");
@@ -216,6 +222,14 @@ async function encodeLoop(
   }
 }
 
+/** AAC where the browser encodes it (every player reads it), else Opus. */
+async function mixCodec(buf: AudioBuffer): Promise<AudioCodec> {
+  const opts = { numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate };
+  if (await canEncodeAudio("aac", opts)) return "aac";
+  if (await canEncodeAudio("opus", opts)) return "opus";
+  throw new Error("This browser cannot encode the video's sound");
+}
+
 /** Encode exactly one loop (scene.tl.total seconds) to H.264 MP4. */
 export async function exportMp4(
   p: Params,
@@ -224,7 +238,7 @@ export async function exportMp4(
   fps: number,
   image: ImageSource | null,
   onProgress: (fraction: number) => void,
-  audio: AudioPackets | null = null,
+  audio: AudioPackets | AudioBuffer | null = null,
   beforeFrame?: BeforeFrame,
 ) {
   await fontsReady(p);
