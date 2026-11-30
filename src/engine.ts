@@ -16,6 +16,8 @@ export type StaggerOrder = "center" | "top" | "bottom";
 export type Lockup = "stage" | "day";
 /** Reveal: the open card's text group snapped to the top, centre or bottom, or "" where it was dragged (labelY). */
 export type LabelPos = "" | "top" | "center" | "bottom";
+/** Preset 4: a title and sentence, or the artist lockup of the open card. */
+export type TextMode = "title" | "artist";
 /** 9:16: keep the logo and snapped text out of Instagram's story UI ("ig") or use the plain edge margin ("off"). */
 export type SafeZone = "ig" | "off";
 /** Reveal: the open card's text size: small or normal (as designed). */
@@ -197,6 +199,7 @@ export interface Params {
   labelY: number; // 0..1, top of the artist label group as a fraction of H (when labelPos is "")
   typeSize: TypeSize; // reveal: the open card's text size (small 80 %, normal as designed)
   safeZone: SafeZone; // 9:16 only: Instagram story safe zone for the logo and snapped text
+  textMode: TextMode; // preset 4: title and info, or the artist lockup (time, name, stage or day)
   labelPos: LabelPos; // reveal: the artist group snapped to top, centre or bottom; "" = dragged to labelY
   fontFamily: string;
   imageZoom: number; // 1..
@@ -305,6 +308,7 @@ export const DEFAULT_PARAMS: Params = {
   stage: "Main Stage",
   labelY: 401 / 679,
   labelPos: "",
+  textMode: "title",
   safeZone: "ig",
   typeSize: "n",
   fontFamily: "Avantt",
@@ -2014,6 +2018,10 @@ export function logoRect(p: Params, scene: Scene, scale: number): Rect | null {
   return { x, y, w: cur.w, h: cur.h };
 }
 
+/** Preset 4 shows the artist lockup instead of the title stack. */
+export function artistMode(p: Params): boolean {
+  return p.layout === "row" && p.textMode === "artist";
+}
 /** The reveal's open-card group (icon, time, name, B2B, stage or day), top to bottom. */
 function artistGroupRows(ctx: CanvasRenderingContext2D, p: Params, S: number, gap: number, maxW: number, fam: string): LabelRow[] {
   const times = layoutRow(ctx, topLine(p), STYLE_TINY, S, gap, maxW, fam);
@@ -2037,6 +2045,17 @@ function artistGroupTop(p: Params, scene: Scene, scale: number, gh: number): num
   let hi = H - edge.bottom;
   if (lr && img && p.logo === "top") lo = lr.y + img.inkBottom * lr.h + margin;
   if (lr && img && p.logo === "bottom") hi = lr.y + img.inkTop * lr.h - margin;
+  // strip rows at the edges (preset 4): the text keeps the margin from them too
+  let barTop = 0;
+  let barBot = scene.H;
+  if (scene.layout === "row") {
+    for (const r of scene.rows) {
+      if (r.y1 <= scene.H / 2) barTop = Math.max(barTop, r.y1);
+      else barBot = Math.min(barBot, r.y0);
+    }
+    if (barTop > 0) lo = Math.max(lo, barTop * scale + margin);
+    if (barBot < scene.H) hi = Math.min(hi, barBot * scale - margin);
+  }
   let top: number;
   if (p.labelPos === "top") top = lo;
   else if (p.labelPos === "bottom") top = hi - gh;
@@ -2046,6 +2065,8 @@ function artistGroupTop(p: Params, scene: Scene, scale: number, gh: number): num
   // clear of a top or bottom logo (with the margin)
   if (lr && img && p.logo === "bottom") top = Math.min(top, hi - gh);
   if (lr && img && p.logo === "top") top = Math.max(top, lo);
+  if (barBot < scene.H) top = Math.min(top, hi - gh);
+  if (barTop > 0) top = Math.max(top, lo);
   return Math.max(0, Math.min(H - gh, top));
 }
 
@@ -2291,10 +2312,37 @@ function renderInner(ctx: CanvasRenderingContext2D, p: Params, scene: Scene, t: 
   const tk = TYPE_SIZES[p.typeSize] ?? 1;
   const S1 = S * tk;
   const gGap = gap * tk;
+  if (artistMode(p)) {
+    // preset 4 as an artist card: the open card's lockup (time, name, stage
+    // or day), snapped or dragged like preset 1, clear of the bars and logo
+    const groupRows = artistGroupRows(ctx, p, S1, gGap, maxW, fam);
+    if (groupRows.length) {
+      const gh = groupRows.reduce((a, r) => a + r.h, 0) + gGap * (groupRows.length - 1);
+      const gw = groupRows.reduce((a, r) => Math.max(a, r.w), 0);
+      const top = artistGroupTop(p, scene, scale, gh);
+      const nBlocks = groupRows.reduce((a, r) => a + r.blocks.length, 0);
+      let first = 0;
+      let yy = top;
+      for (const r of groupRows) {
+        const base = first;
+        specKey = "artist";
+        specStacked = false;
+        drawRow(ctx, r, cx, yy, gGap, (i) => blockProgress(scene, scene.artist, base + i, nBlocks, t), dirOf(50 + base), slide, colors, fam);
+        first += r.blocks.length;
+        yy += r.h + gGap;
+      }
+      out.artistRect = { x: cx - gw / 2, y: top, w: gw, h: gh };
+    }
+    ctx.restore();
+    return out;
+  }
   const items = new Map<StackKey, LabelRow[]>();
   const hasArtist = !!p.artist.trim();
+  // preset 4 on Title keeps the artist fields for a switch back to Artist, unshown
+  const titleOnly = p.layout === "row" && p.textMode === "title";
   for (const key of STACK_KEYS) {
     let rows: LabelRow[] = [];
+    if (titleOnly && (key === "day" || key === "time" || key === "artist" || key === "stage")) continue;
     if (key === "title") rows = p.title.split(/\n/).flatMap((line) => wrapRows(ctx, words(line, false), STYLE_BIG, S1, gGap, maxW, fam));
     else if (key === "day") rows = wrapRows(ctx, words(p.day, true), STYLE_SMALL, S1, gGap, maxW, fam);
     else if (key === "time") rows = [layoutRow(ctx, timeLabel(p) ? [timeLabel(p)] : [], STYLE_TINY, S1, gGap, maxW, fam)].filter((r): r is LabelRow => !!r);

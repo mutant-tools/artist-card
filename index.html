@@ -47,13 +47,20 @@
               <button type="button" class="btn active" data-preset="1" title="Reveal: the stripes open and close around the labels">1</button>
               <button type="button" class="btn" data-preset="2" title="Infos Pratiques: side blocks, title at the top, sentence at the bottom">2</button>
               <button type="button" class="btn" data-preset="3" title="Full blocks: the stripes held open around the photo, logo at the bottom">3</button>
-              <button type="button" class="btn" data-preset="4" title="App TMB26: one strip at the bottom, title and sentence at the top">4</button>
+              <button type="button" class="btn" data-preset="4" title="App TMB26: one strip at the bottom, a title and sentence, or an artist card (Text)">4</button>
               <button type="button" class="btn" data-preset="5" title="Paragraph: no photo, a title and a wrapped text on a colour; rows or full page">5</button>
             </div>
           </section>
         </div>
 
         <section class="group" id="fieldsGroup">
+          <div class="row field" id="textModeRow" title="A title and sentence, or an artist card: time, name and stage or day above the bars">
+            <span class="lbl">Text</span>
+            <div class="seg" id="textModeSeg">
+              <button type="button" class="btn active" data-text="title">Title</button>
+              <button type="button" class="btn" data-text="artist">Artist</button>
+            </div>
+          </div>
           <label class="row field tall" id="titleRow"><span class="lbl">Title</span><textarea id="titleText" rows="1" spellcheck="false" title="A big title for posters without an artist; Enter starts a new row of blocks"></textarea></label>
           <label class="row field" id="dayRow"><span class="lbl">Day</span><input type="text" id="dayText" spellcheck="false" /></label>
           <div class="row field" id="timeRow">

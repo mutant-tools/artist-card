@@ -46,6 +46,7 @@ import {
   type StaggerOrder,
   type Lockup,
   type LabelPos,
+  type TextMode,
   type SafeZone,
   type TypeSize,
 } from "./engine";
@@ -765,6 +766,24 @@ const setLabelPosUI = bindSeg<LabelPos>("labelPosSeg", "pos", (v) => {
   params.labelPos = v;
   rebuild();
 });
+// Preset 4: a title and sentence, or the artist lockup. Switching to Artist
+// fills the example artist when the fields are empty and snaps the text to
+// the bottom, above the bars.
+const setTextModeUI = bindSeg<TextMode>("textModeSeg", "text", (v) => {
+  params.textMode = v;
+  if (v === "artist") {
+    if (!params.artist.trim()) {
+      for (const k of ["day", "timeStart", "timeEnd", "artist", "stage"] as const) params[k] = DEFAULT_PARAMS[k];
+      syncUI();
+    }
+    if (!params.labelPos) {
+      params.labelPos = "bottom";
+      setLabelPosUI("bottom");
+    }
+  }
+  syncVisibility();
+  rebuild();
+});
 const setLockupUI = bindSeg<Lockup>("lockupSeg", "lockup", (v) => {
   params.lockup = v;
   rebuild();
@@ -1007,7 +1026,9 @@ const HIDDEN_STEPS: Record<LayoutKind, NumKey[]> = {
 };
 // Text fields per preset: the artist cards (1, 3) take day, time, artist and
 // stage; the info posters (2, 4) a title and the sentence.
+// Preset 4 switches between the two with Text (Title / Artist).
 const TEXT_ROWS: Record<string, number[]> = {
+  textModeRow: [4],
   titleRow: [2, 4, 5],
   infoRow: [2, 4, 5],
   info2Row: [2, 4, 5],
@@ -1021,6 +1042,17 @@ const TEXT_ROWS: Record<string, number[]> = {
   labelPosRow: [1],
   typeSizeRow: [1, 2, 3, 4, 5],
 };
+const TITLE_ROWS = ["titleRow", "infoRow", "info2Row", "info3Row", "info4Row"];
+const ARTIST_ROWS = ["dayRow", "timeRow", "artistRow", "stageRow", "lockupRow", "labelPosRow"];
+/** Whether a text row belongs to the current preset (and, on preset 4, its Text mode). */
+function rowShown(id: string): boolean {
+  if (params.preset === 4) {
+    const artist = params.textMode === "artist";
+    if (TITLE_ROWS.includes(id)) return !artist;
+    if (ARTIST_ROWS.includes(id)) return artist;
+  }
+  return TEXT_ROWS[id].includes(params.preset);
+}
 function syncVisibility() {
   const layout = params.layout;
   const hidden = new Set<NumKey>(HIDDEN_STEPS[layout]);
@@ -1032,8 +1064,8 @@ function syncVisibility() {
   $<HTMLDivElement>("colorGroup").hidden = layout === "none"; // no stripes, no stripe colours
   $<HTMLElement>("styleGroup").hidden = params.preset !== 5; // rows or full page: the paragraph poster's choice
   setStyleUI(layout === "page" ? "page" : "row");
-  for (const [id, presets] of Object.entries(TEXT_ROWS)) $<HTMLElement>(id).hidden = !presets.includes(params.preset);
-  if (!TEXT_ROWS.artistRow.includes(params.preset)) artist2Row.hidden = true;
+  for (const id of Object.keys(TEXT_ROWS)) $<HTMLElement>(id).hidden = !rowShown(id);
+  if (!rowShown("artistRow")) artist2Row.hidden = true;
   else artist2Row.hidden = !artist2Shown;
   syncInfoRows();
   // a group with nothing left in it goes too
@@ -1091,7 +1123,7 @@ const infoAddBtn = $<HTMLButtonElement>("infoAddBtn");
 let infoShown = 1; // how many info rows are open (the first always is)
 /** The extra info rows: open ones follow the Info row, + on the last open one. */
 function syncInfoRows() {
-  const inPreset = TEXT_ROWS.infoRow.includes(params.preset);
+  const inPreset = rowShown("infoRow");
   for (let i = 1; i < INFO_KEYS.length; i++) {
     if (params[INFO_KEYS[i]]) infoShown = Math.max(infoShown, i + 1);
     $<HTMLElement>(`${INFO_KEYS[i]}Row`).hidden = !inPreset || i >= infoShown;
@@ -1193,7 +1225,7 @@ let artist2Shown = false;
 // field's own button removes it again.
 function showArtist2(show: boolean) {
   artist2Shown = show;
-  artist2Row.hidden = !show || !TEXT_ROWS.artistRow.includes(params.preset);
+  artist2Row.hidden = !show || !rowShown("artistRow");
   artist2AddBtn.hidden = show;
   artistLbl.textContent = show ? "Artist 1" : "Artist";
 }
@@ -2435,6 +2467,15 @@ function applySettings(str: string): boolean {
     params.safeZone = obj.safeZone;
     applied++;
   }
+  // the bars' bursts (presets 4 and 5) have no slider but must survive a link
+  if (typeof obj.barScroll === "number" && Number.isFinite(obj.barScroll)) {
+    params.barScroll = clamp(obj.barScroll, 0, 40);
+    applied++;
+  }
+  if (obj.textMode === "title" || obj.textMode === "artist") {
+    params.textMode = obj.textMode;
+    applied++;
+  }
   if (obj.lockup === "stage" || obj.lockup === "day") {
     params.lockup = obj.lockup;
     applied++;
@@ -2719,6 +2760,7 @@ function syncUI() {
   setFormatUI(params.format);
   setOrderUI(params.staggerOrder);
   setLockupUI(params.lockup);
+  setTextModeUI(params.textMode);
   setLabelPosUI(params.labelPos);
   setTypeSizeUI(params.typeSize);
   setPresetUI(String(params.preset));
@@ -2875,7 +2917,8 @@ const SHORTCUTS: [string, [string, string][]][] = [
   [
     "Settings",
     [
-      ["Lockup", "Stage or day under the artist name (preset 1)"],
+      ["Text", "Preset 4: a title and sentence, or an artist card"],
+      ["Lockup", "Stage or day under the artist name (preset 1, preset 4 Artist)"],
       ["Position", "Snap the open card's text top, centre or bottom"],
       ["Type size", "Small for long names or 1:1 (every preset)"],
       ["Safe zone", "9:16: keep the logo clear of Instagram's story bars"],

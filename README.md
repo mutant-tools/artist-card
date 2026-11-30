@@ -56,7 +56,10 @@ pointer is over the row.
   (Reveal) snaps the open card's text to the Top (under a top logo), Centre
   or Bottom (above a bottom logo) and keeps it there when the text changes;
   dragging the name on the preview frees it again. Set or dragged, the
-  text always stays clear of a top or bottom logo. **Type size** (every preset) sets the text to
+  text always stays clear of a top or bottom logo. **Text** (App TMB26, preset 4)
+  switches between Title (the title and sentence) and Artist: the open card's
+  lockup (time, name, stage or day) with the same Lockup and Position, kept clear
+  of the bars and the logo; the other mode's fields are kept for switching back. **Type size** (every preset) sets the text to
   Small (80 %) or Normal (as designed, the default); the info sentences keep
   their own S / M size;
   the closed card keeps its size. **+** next to the artist adds a second artist
